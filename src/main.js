@@ -389,6 +389,7 @@ function renderFeed(stick = true) {
     if (loading) html += spinner;
   }
   if (!setHTML(el, html)) return;
+  if (!inDM() && !S.msgs.length) { el.scrollTop = 0; return; }
   if (stick || nearBottom) el.scrollTop = el.scrollHeight;
 }
 function renderCompose() {

@@ -280,6 +280,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
   .tape-l{padding:0 10px}
   .tape-l span{display:none}
   .tiles{grid-template-columns:minmax(0,1fr)}
+  .tiles .tile:nth-child(n+5){display:none}
+  .moving-h span{display:none}
   .snap-g{grid-template-columns:repeat(2,minmax(0,1fr))}
   .top{padding:12px 14px;gap:10px}
   .ca .mono{display:none}
