@@ -83,7 +83,7 @@ async function api(action, body, method) {
 // ---------- coins ----------
 function pickPair(pairs, mint) {
   const own = (Array.isArray(pairs) ? pairs : []).filter(p => p?.baseToken?.address === mint);
-  own.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
+  own.sort((a, b) => ((b.volume?.h24 || 0) - (a.volume?.h24 || 0)) || ((b.liquidity?.usd || 0) - (a.liquidity?.usd || 0)));
   return own[0] || null;
 }
 async function loadCoins(mints, force = false) {
@@ -138,7 +138,7 @@ function mapTrending(j) {
     if (!MINT_RE.test(mint) || seen.has(mint) || SKIP_BASE.has(mint) || mint === PIT_CA) continue;
     const t = toks.get(tid) || {};
     const mcap = Number(a.market_cap_usd ?? a.fdv_usd) || 0;
-    if (mcap < 5000 || mcap > 150e6 || /prestock|xstock/i.test(String(t.name || ''))) continue;
+    if (mcap < 5000 || mcap > 50e6 || /prestock|xstock/i.test(String(t.name || ''))) continue;
     const tx = a.transactions || {}; const pc = a.price_change_percentage || {};
     const img = typeof t.image_url === 'string' && /^https:\/\//.test(t.image_url) && !/missing/.test(t.image_url) ? t.image_url : null;
     seen.add(mint);
