@@ -56,7 +56,7 @@ const ICON = {
 // ---------- state ----------
 const S = {
   session: null, me: null, view: 'home', room: 'floor',
-  live: { total: 0, rooms: [] }, stats: {}, hot: [],
+  live: { total: 0, rooms: [] }, stats: {}, hot: [], trend: [],
   coins: new Map(), msgs: [], channel: null,
   recent: load('pit-recent', []), blocked: new Set(load('pit-blocked', [])),
   match: { status: 'idle', mode: 'any', modeTouched: false, data: null, channel: null, poll: null, msgs: [], ended: false },
@@ -95,7 +95,12 @@ async function loadCoins(mints, force = false) {
     for (const m of chunk) {
       const p = pickPair(pairs, m);
       if (p) {
-        S.coins.set(m, { symbol: p.baseToken.symbol, name: p.baseToken.name, image: p.info?.imageUrl || null, mcap: Number(p.marketCap ?? p.fdv) || null, ch1h: p.priceChange?.h1 ?? null, ts: Date.now() });
+        const prev = S.coins.get(m) || {};
+        S.coins.set(m, {
+          ...prev, symbol: p.baseToken.symbol, name: p.baseToken.name, image: p.info?.imageUrl || prev.image || null,
+          mcap: Number(p.marketCap ?? p.fdv) || null, ch5m: p.priceChange?.m5 ?? null, ch1h: p.priceChange?.h1 ?? null, ch24h: p.priceChange?.h24 ?? null,
+          trades1h: (p.txns?.h1?.buys || 0) + (p.txns?.h1?.sells || 0), vol1h: p.volume?.h1 ?? null, missing: false, ts: Date.now(),
+        });
       } else {
         const prev = S.coins.get(m);
         S.coins.set(m, { ...(prev || {}), ts: Date.now(), missing: !prev?.symbol });
@@ -109,12 +114,58 @@ async function loadCoins(mints, force = false) {
 }
 function coinMark(m, cls = '') {
   const c = S.coins.get(m) || {};
-  const label = (c.symbol || (m === PIT_CA ? 'PIT' : '?'))[0]?.toUpperCase() || '?';
+  if (m === PIT_CA) return `<span class="c pitc ${cls}">${megaphone()}</span>`;
+  const label = (c.symbol || '?')[0]?.toUpperCase() || '?';
   if (c.image && /^https:\/\//.test(c.image)) return `<span class="c ${cls}"><img src="${esc(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
-  if (m === PIT_CA) return `<span class="c ${cls}" style="background:var(--accent);color:#fff">P</span>`;
   return `<span class="c ${cls}">${esc(label)}</span>`;
 }
-function sym(m) { const c = S.coins.get(m); return c?.symbol ? '$' + c.symbol : (m === PIT_CA ? '$PIT' : short(m)); }
+function sym(m) { const c = S.coins.get(m); return m === PIT_CA ? '$PIT' : c?.symbol ? '$' + c.symbol : short(m); }
+function pct(v, digits = 1) { return v == null || !isFinite(v) ? '' : (v >= 0 ? '+' : '') + Number(v).toFixed(Math.abs(v) >= 1000 ? 0 : digits) + '%'; }
+const dir = (v) => (v == null ? '' : v >= 0 ? 'up' : 'down');
+const nf = (n) => Number(n || 0).toLocaleString('en-US');
+
+// ---------- trending on Solana (real market data, refreshed every minute) ----------
+const GT_URL = 'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token&duration=1h';
+const SKIP_BASE = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
+const numOr = (v) => (v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : Number(v));
+function mapTrending(j) {
+  const toks = new Map((j?.included || []).filter(x => x?.type === 'token').map(x => [x.id, x.attributes || {}]));
+  const out = []; const seen = new Set();
+  for (const p of j?.data || []) {
+    const a = p?.attributes || {};
+    const tid = p?.relationships?.base_token?.data?.id || '';
+    const mint = String(tid).replace(/^solana_/, '');
+    if (!MINT_RE.test(mint) || seen.has(mint) || SKIP_BASE.has(mint) || mint === PIT_CA) continue;
+    const t = toks.get(tid) || {};
+    const mcap = Number(a.market_cap_usd ?? a.fdv_usd) || 0;
+    if (mcap < 5000 || mcap > 150e6 || /prestock|xstock/i.test(String(t.name || ''))) continue;
+    const tx = a.transactions || {}; const pc = a.price_change_percentage || {};
+    const img = typeof t.image_url === 'string' && /^https:\/\//.test(t.image_url) && !/missing/.test(t.image_url) ? t.image_url : null;
+    seen.add(mint);
+    out.push({
+      mint, symbol: t.symbol || String(a.name || '').split(' / ')[0], name: t.name || '', image: img, mcap,
+      ch5m: numOr(pc.m5), ch1h: numOr(pc.h1), ch24h: numOr(pc.h24),
+      trades1h: (tx.h1?.buys || 0) + (tx.h1?.sells || 0), traders1h: numOr(tx.h1?.unique_traders), vol1h: numOr(a.volume_usd?.h1),
+    });
+  }
+  return out.slice(0, 16);
+}
+async function loadTrend() {
+  if (document.hidden && S.trend.length) return;
+  let coins = null;
+  try { const r = await fetch(GT_URL, { headers: { accept: 'application/json' } }); if (r.ok) coins = mapTrending(await r.json()); } catch { /* try our server */ }
+  if (!coins?.length) { try { coins = (await api('trending', null, 'GET')).coins; } catch { /* keep the last list */ } }
+  if (!coins?.length) return;
+  S.trend = coins.map(c => ({ ...c, mint: String(c.mint) })).filter(c => MINT_RE.test(c.mint) && c.mint !== PIT_CA);
+  for (const c of S.trend) {
+    const prev = S.coins.get(c.mint) || {};
+    const fresh = prev.ts && Date.now() - prev.ts < 20000 && prev.symbol;
+    S.coins.set(c.mint, fresh ? { ...prev, traders1h: c.traders1h } : { ...prev, ...c, ts: Date.now() });
+  }
+  renderTape(); renderBanner(); renderPits(); renderMatch(); renderBoard(S.view === 'callers');
+  if (!inDM() && S.msgs.length < 5 && (S.view === 'home' || S.view === 'pit')) renderFeed(false);
+}
+const hottest = () => [...S.trend].filter(t => t.traders1h != null).sort((a, b) => (b.traders1h || 0) - (a.traders1h || 0))[0] || S.trend[0];
 
 // ---------- text ----------
 const TOKEN_RE = /(https?:\/\/[^\s]+|\b(?:[a-z0-9-]+\.)+(?:com|fun|io|so|ai|trade|ag|xyz|dev|fm|gg)\b[^\s]*|\b[1-9A-HJ-NP-Za-km-z]{32,44}\b)/gi;
@@ -156,6 +207,7 @@ function shell() {
   const app = $('#app');
   if (S.view === 'home' || S.view === 'pit') {
     app.innerHTML = topBar() + `
+    <div class="tape" id="tape" aria-label="Trending on Solana"></div>
     <main class="grid">
       <section class="panel banner span" id="banner"></section>
       <section class="panel chat" id="chat" aria-label="Chat">
@@ -180,17 +232,50 @@ function shell() {
 }
 function renderTop() { const h = $('.top'); if (h) h.outerHTML = topBar(); }
 
+// ---------- trending tape ----------
+function renderTape() {
+  const el = $('#tape'); if (!el) return;
+  const list = S.trend.slice(0, 14);
+  if (!list.length) { setHTML(el, ''); el.hidden = true; return; }
+  el.hidden = false;
+  const items = list.map(t => `<button class="tk" data-open="${t.mint}" title="Open the $${esc(t.symbol)} pit">${coinMark(t.mint, 'sm')}$${esc(t.symbol)}<span class="${dir(t.ch1h)}">${pct(t.ch1h)}</span><small>${usd(t.mcap)}</small></button>`).join('');
+  setHTML(el, `<div class="tape-in"><div class="tape-l"><i></i><span>Trending on Solana</span></div><div class="tape-v"><div class="tape-track">${items}<span aria-hidden="true" class="tape-dup">${items.replace(/<button /g, '<button tabindex="-1" ')}</span></div></div></div>`);
+}
+
 // ---------- banner ----------
+const LAUNCH_WEEK = Date.UTC(2026, 11, 14);
+function boardWeekNo() { const d = new Date(); const t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 864e5; return Math.max(1, Math.round((t - LAUNCH_WEEK) / (7 * 864e5)) + 1); }
+function tradeHeat(perMin) { return perMin >= 60 ? 5 : perMin >= 30 ? 4 : perMin >= 12 ? 3 : perMin >= 4 ? 2 : perMin >= 1 ? 1 : 0; }
 function renderBanner() {
   const el = $('#banner'); if (!el) return;
-  const rooms = S.live.rooms.filter(r => MINT_RE.test(r.room));
-  const loud = rooms[0] || (PIT_CA ? { room: PIT_CA, n: roomCount(PIT_CA) } : null);
-  const hotMsgs = loud ? (S.hot.find(h => h.room === loud.room)?.msgs || 0) : 0;
+  const pc = S.coins.get(PIT_CA) || {};
+  const crowded = S.live.rooms.filter(r => MINT_RE.test(r.room) && r.n >= 2);
+  let loudHTML;
+  if (crowded.length) {
+    const loud = crowded[0];
+    const hotMsgs = S.hot.find(h => h.room === loud.room)?.msgs || 0;
+    loudHTML = `<h3>Loudest pit right now</h3>
+      <div class="who" data-open="${loud.room}">${coinMark(loud.room)}<div><b>${esc(sym(loud.room))}</b> <span>${loud.n} inside</span></div></div>
+      ${segs(heat(loud.n))}
+      <small><span><b>${Math.round(hotMsgs / 30 * 10) / 10}</b> msgs a minute</span><span>Heat ${heat(loud.n)}/5</span></small>`;
+  } else if (hottest()) {
+    const t = hottest(); const c = S.coins.get(t.mint) || t;
+    const perMin = Math.round((t.trades1h || 0) / 60);
+    loudHTML = `<h3>Hottest chart on Solana</h3>
+      <div class="who" data-open="${t.mint}" title="Open its pit">${coinMark(t.mint)}<div><b>$${esc(t.symbol)}</b> <span>${t.traders1h != null ? nf(t.traders1h) + ' traders this hour' : usd(c.mcap) + ' mcap'}</span></div></div>
+      ${segs(tradeHeat(perMin))}
+      <small><span><b>${nf(perMin)}</b> trades a minute</span><span class="${dir(c.ch1h)}" style="font-weight:800">${pct(c.ch1h)} 1h</span></small>`;
+  } else {
+    loudHTML = `<h3>Loudest pit right now</h3><p class="muted" style="margin:0">Paste any CA to open its pit.</p>`;
+  }
+  const v = S.stats.visitors_today || 0;
+  const calls = S.stats.calls_week || 0;
   setHTML(el, `
     ${megaphone('mascot', true)}
     <div class="id">
       <h1>$PIT ${ICON.bars6}</h1>
       <div class="row">
+        ${pc.mcap ? `<span class="chip"><b>${usd(pc.mcap)}</b> mcap</span>${pc.ch1h != null ? `<span class="chip ${dir(pc.ch1h)}" style="font-weight:800">${pct(pc.ch1h)} 1h</span>` : ''}` : ''}
         ${PIT_CA ? `<button class="chip mono" style="font-weight:500" data-copy="${PIT_CA}" title="Copy CA">${short(PIT_CA)} ${ICON.copy}</button>
         <a class="chip" href="https://pump.fun/coin/${PIT_CA}" target="_blank" rel="noopener">pump.fun</a>
         <a class="chip" href="https://dexscreener.com/solana/${PIT_CA}" target="_blank" rel="noopener">dexscreener</a>` : ''}
@@ -198,17 +283,12 @@ function renderBanner() {
       <p class="tag">Every coin has a pit. Paste a CA and talk it out with everyone watching the same chart.</p>
     </div>
     <div class="vr"></div>
-    <div class="loud">
-      <h3>Loudest pit right now</h3>
-      ${loud ? `<div class="who" data-open="${loud.room}">${coinMark(loud.room)}<div><b>${esc(sym(loud.room))}</b> <span>${loud.n || 0} inside</span></div></div>
-      ${segs(heat(loud.n || 0))}
-      <small><span><b>${Math.round(hotMsgs / 30 * 10) / 10}</b> msgs a minute</span><span>Heat ${heat(loud.n || 0)}/5</span></small>` : '<p class="muted">Paste a CA to open the first pit.</p>'}
-    </div>
+    <div class="loud">${loudHTML}</div>
     <div class="vr"></div>
     <div class="stats">
-      <div class="stat"><h3>${ICON.dot}On the floor</h3><b>${(S.live.total || 0).toLocaleString('en-US')}</b><small>people online</small></div>
-      <div class="stat"><h3>${ICON.pits}Pits open</h3><b>${(S.stats.pits_24h || 0).toLocaleString('en-US')}</b><small>coins with a room today</small></div>
-      <div class="stat"><h3>${ICON.bars}Calls today</h3><b>${(S.stats.calls_today || 0).toLocaleString('en-US')}</b><small>top 3 paid weekly</small></div>
+      <div class="stat"><h3>${ICON.dot}Online</h3><b>${nf(Math.max(S.live.total || 0, S.session ? 1 : 0))}</b><small>on PIT right now</small></div>
+      <div class="stat"><h3>${ICON.chat}Today</h3><b>${nf(Math.max(v, S.live.total || 0, S.session ? 1 : 0))}</b><small>people came by</small></div>
+      <div class="stat"><h3>${ICON.bars}Board</h3><b>${calls ? nf(calls) + (calls === 1 ? ' call' : ' calls') : 'Week ' + boardWeekNo()}</b><small>${calls ? 'this week' : 'open now'}, top 3 paid</small></div>
     </div>`);
 }
 
@@ -224,16 +304,18 @@ function renderChatHead() {
     return;
   }
   if (S.room === 'floor') {
-    setHTML(el, `<h2>${ICON.chat}The Floor</h2><span class="pill-live"><i></i>LIVE</span><div class="right">${roomCount('floor')} here</div>`);
+    const n = roomCount('floor');
+    setHTML(el, `<h2>${ICON.chat}The Floor</h2><span class="pill-live"><i></i>LIVE</span><div class="right">${n ? n + ' here' : ''}</div>`);
     return;
   }
   const c = S.coins.get(S.room) || {};
   const ch = c.ch1h;
+  const n = roomCount(S.room);
   setHTML(el, `<div class="roomhead">${coinMark(S.room, 'lg')}<div>
       <div class="t">${esc(sym(S.room))} pit</div>
-      <div class="s">${c.name ? `<span>${esc(c.name)}</span>` : ''}<span>${usd(c.mcap)} mcap</span>${ch != null ? `<span class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '+' : ''}${Number(ch).toFixed(1)}% 1h</span>` : ''}
+      <div class="s">${c.name ? `<span>${esc(c.name)}</span>` : ''}${c.mcap ? `<span>${usd(c.mcap)} mcap</span>` : ''}${ch != null ? `<span class="${dir(ch)}">${pct(ch)} 1h</span>` : ''}
       <a href="https://dexscreener.com/solana/${S.room}" target="_blank" rel="noopener">Chart</a><a href="https://pump.fun/coin/${S.room}" target="_blank" rel="noopener">pump.fun</a><button class="key soft" data-copy="${S.room}">Copy CA</button></div></div></div>
-    <div class="right"><span class="pill-live"><i></i>LIVE</span>${roomCount(S.room)} here</div>`);
+    <div class="right"><span class="pill-live"><i></i>LIVE</span>${n ? n + ' here' : ''}</div>`);
 }
 function renderRooms() {
   const el = $('#rooms'); if (!el) return;
@@ -242,9 +324,10 @@ function renderRooms() {
   if (PIT_CA) list.push({ room: PIT_CA });
   for (const r of S.recent) if (r !== PIT_CA && !list.some(x => x.room === r)) list.push({ room: r });
   if (S.room !== 'floor' && !list.some(x => x.room === S.room)) list.push({ room: S.room });
+  const cnt = (r) => { const n = roomCount(r); return n ? ` <em>${n}</em>` : ''; };
   setHTML(el, list.slice(0, 8).map(({ room }) => room === 'floor'
-    ? `<button class="room" aria-pressed="${S.room === 'floor'}" data-nav="/"><span class="c sm" style="background:var(--accent);color:#fff">F</span>Floor <em>${roomCount('floor')}</em></button>`
-    : `<button class="room" aria-pressed="${S.room === room}" data-open="${room}">${coinMark(room, 'sm')}${esc(sym(room))} <em>${roomCount(room)}</em></button>`).join('')
+    ? `<button class="room" aria-pressed="${S.room === 'floor'}" data-nav="/"><span class="c sm" style="background:var(--accent);color:#fff">F</span>Floor${cnt('floor')}</button>`
+    : `<button class="room" aria-pressed="${S.room === room}" data-open="${room}">${coinMark(room, 'sm')}${esc(sym(room))}${cnt(room)}</button>`).join('')
     + `<button class="room add" data-act="focus-ca">+ Paste a CA</button>`);
 }
 
@@ -260,6 +343,29 @@ function msgHTML(m, dm = false) {
   }
   return `<div class="msg ${mine ? 'me' : ''}"><span class="av">${avatar(m.name)}</span><div><span class="name">${esc(m.name)}</span><p>${rich(m.body)}</p></div><time>${hm(m.created_at)}</time>${acts}</div>`;
 }
+function movingHTML() {
+  const list = S.trend.slice(0, 6);
+  if (!list.length) return '';
+  return `<div class="moving"><div class="moving-h"><b>Moving on Solana right now</b><span>Tap one to open its pit</span></div>
+    <div class="tiles">${list.map(t => { const c = S.coins.get(t.mint) || t; return `<button class="tile" data-open="${t.mint}">${coinMark(t.mint)}
+      <div><b>$${esc(t.symbol)}</b><small>${usd(c.mcap)}${t.traders1h != null ? ' · ' + nf(t.traders1h) + ' traders/h' : ''}</small></div>
+      <span class="pc ${dir(c.ch1h)}">${pct(c.ch1h)}</span></button>`; }).join('')}</div></div>`;
+}
+function snapHTML(m) {
+  const c = S.coins.get(m) || {};
+  if (!c.mcap && c.ch1h == null) return '';
+  const cell = (k, v, cls = '') => `<div><span>${k}</span><b class="${cls}">${v}</b></div>`;
+  return `<div class="snap"><div class="snap-h">${coinMark(m, 'lg')}<div><b>${esc(sym(m))}</b><small>${esc(c.name || '')}</small></div>
+      <a class="key small" href="https://dexscreener.com/solana/${m}" target="_blank" rel="noopener">Open chart</a></div>
+    <div class="snap-g">
+      ${cell('Market cap', usd(c.mcap))}
+      ${cell('5m', pct(c.ch5m) || '—', dir(c.ch5m))}
+      ${cell('1h', pct(c.ch1h) || '—', dir(c.ch1h))}
+      ${cell('24h', pct(c.ch24h) || '—', dir(c.ch24h))}
+      ${cell('Trades 1h', c.trades1h != null ? nf(c.trades1h) : '—')}
+      ${cell(c.traders1h != null ? 'Traders 1h' : 'Volume 1h', c.traders1h != null ? nf(c.traders1h) : usd(c.vol1h))}
+    </div></div>`;
+}
 function renderFeed(stick = true) {
   const el = $('#feed'); if (!el) return;
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
@@ -268,14 +374,19 @@ function renderFeed(stick = true) {
     html = `<div class="msg sys" style="grid-template-columns:1fr;text-align:center;color:var(--muted);font-size:12px">You're matched with ${esc(S.match.data.partner)}. Never send money or share keys, and nobody from PIT will ever DM you.</div>`;
     html += S.match.msgs.map(m => msgHTML(m, true)).join('');
     if (S.match.ended) html += `<div class="ended">This chat has ended. <button class="key small primary" data-act="next">Find someone new</button></div>`;
-  } else if (!S.msgs.length && S.loadingRoom) {
-    html = '<div class="empty"><span class="spin"></span></div>';
-  } else if (!S.msgs.length) {
-    html = S.room === 'floor'
-      ? '<div class="empty"><b>The floor is quiet.</b>Pick a name and say gm, or paste a CA to open its pit.</div>'
-      : `<div class="empty"><b>You're first in the ${esc(sym(S.room))} pit.</b>Say something, or hit Call it to lock the market cap.</div>`;
   } else {
-    html = S.msgs.map(m => msgHTML(m)).join('');
+    const few = S.msgs.length < 5;
+    const loading = S.loadingRoom && !S.msgs.length;
+    const spinner = '<div class="empty tight"><span class="spin"></span></div>';
+    if (S.room === 'floor') {
+      const lead = loading || S.msgs.length ? '' : `<div class="empty tight"><b>The floor just opened.</b>${S.me ? 'Say gm' : 'Pick a name below and say gm'}, or jump into a pit that's moving.</div>`;
+      html = lead + (few ? movingHTML() : '') + S.msgs.map(m => msgHTML(m)).join('');
+    } else {
+      const mc = S.coins.get(S.room)?.mcap;
+      const lead = loading || S.msgs.length ? '' : `<div class="empty tight"><b>You're first in the ${esc(sym(S.room))} pit.</b>Say something, or hit Call it to lock the market cap${mc ? ' at ' + usd(mc) : ''}.</div>`;
+      html = (few ? snapHTML(S.room) : '') + lead + S.msgs.map(m => msgHTML(m)).join('');
+    }
+    if (loading) html += spinner;
   }
   if (!setHTML(el, html)) return;
   if (stick || nearBottom) el.scrollTop = el.scrollHeight;
@@ -376,16 +487,37 @@ function pitList() {
 function renderPits() {
   const el = $('#pits'); if (!el) return;
   if (!$('#pitList', el)) {
-    el.innerHTML = `<div class="ph"><h2>${ICON.fire}Hot pits</h2><div class="right">by people inside</div></div>
+    el.innerHTML = `<div class="ph"><h2>${ICON.fire}Hot pits</h2><div class="right"><span class="pill-live"><i></i>LIVE</span></div></div>
       <form class="open" id="openForm" autocomplete="off"><div class="field"><label for="caIn" class="sr">Coin address</label><input id="caIn" placeholder="Paste any CA to open its pit" spellcheck="false"><button class="key dark" type="submit">Open</button></div></form>
       <div id="pitList"></div>`;
   }
   const list = pitList();
-  setHTML($('#pitList', el), list.map(p => { const c = S.coins.get(p.room) || {}; return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
-      <div><b>${esc(sym(p.room))}</b>${p.pinned ? '<span class="pin">OUR PIT</span>' : ''} <span class="muted" style="font-size:12px">${esc(c.name || '')}</span>
-        <div class="sub"><span>${p.n} inside</span>${segs(heat(p.n), 'mini')}${p.msgs ? `<span>${p.msgs} msgs/30m</span>` : ''}</div></div>
-      <div class="chg ${c.ch1h == null ? '' : c.ch1h >= 0 ? 'up' : 'down'}">${c.ch1h == null ? '' : (c.ch1h >= 0 ? '+' : '') + Number(c.ch1h).toFixed(1) + '%'}<small>${usd(c.mcap)}</small></div></button>`; }).join('')
-    + (list.length <= 1 ? '<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>' : ''));
+  const right = (c) => `<div class="chg ${dir(c.ch1h)}">${pct(c.ch1h)}<small>${c.mcap ? usd(c.mcap) : ''}</small></div>`;
+  const rows = list.map(p => {
+    const c = S.coins.get(p.room) || {};
+    const bits = [];
+    if (p.n) bits.push(`<span>${p.n} inside</span>${segs(heat(p.n), 'mini')}`);
+    if (p.msgs) bits.push(`<span>${p.msgs} msgs/30m</span>`);
+    if (!bits.length) bits.push(`<span>${p.pinned ? 'The home pit' : 'Open now'}</span>`);
+    return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
+      <div><b>${esc(sym(p.room))}</b>${p.pinned ? '<span class="pin">OUR PIT</span>' : ''} <span class="muted" style="font-size:12px">${p.pinned ? '' : esc(c.name || '')}</span>
+        <div class="sub">${bits.join('')}</div></div>${right(c)}</button>`;
+  });
+  const listed = new Set(list.map(p => p.room));
+  const trend = S.trend.filter(t => !listed.has(t.mint) && t.mint !== S.room).slice(0, Math.max(3, 7 - list.length));
+  if (trend.length) {
+    rows.push(`<div class="sub-h">Trending on Solana<span>last hour</span></div>`);
+    for (const t of trend) {
+      const c = S.coins.get(t.mint) || t;
+      const perMin = Math.round((t.trades1h || 0) / 60);
+      rows.push(`<button class="pit-row" data-open="${t.mint}">${coinMark(t.mint)}
+        <div><b>$${esc(t.symbol)}</b> <span class="muted" style="font-size:12px">${esc(t.name && t.name !== t.symbol ? t.name : '')}</span>
+          <div class="sub">${t.traders1h != null ? `<span>${nf(t.traders1h)} traders</span>` : ''}${segs(tradeHeat(perMin), 'mini')}<span>${nf(perMin)} trades/min</span></div></div>${right(c)}</button>`);
+    }
+  } else if (list.length <= 1) {
+    rows.push('<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>');
+  }
+  setHTML($('#pitList', el), rows.join(''));
 }
 
 // ---------- match ----------
@@ -397,7 +529,7 @@ function renderMatch() {
     setHTML(el, `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2>
       <p><span class="spin"></span> Looking for someone ${S.match.mint ? 'in the ' + esc(sym(S.match.mint)) + ' pit' : 'on the floor'}…</p>
       <div class="go"><button class="key" data-act="cancel-match">Cancel</button></div>
-      <div class="waiting">${S.stats.waiting || 0} people waiting for a match</div>`);
+      <div class="waiting">${waitLine(true)}</div>`);
     return;
   }
   if (st === 'matched' && S.match.data) {
@@ -416,7 +548,15 @@ function renderMatch() {
       ${mode === 'coin' ? (canCoin ? `<span class="room" style="padding:7px 12px 7px 7px">${coinMark(coinRoom, 'sm')}${esc(sym(coinRoom))}</span>` : '<span class="muted" style="font-size:12px;max-width:16ch">Open a pit first to match on its coin</span>') : ''}
       <button class="key primary" data-act="match" ${mode === 'coin' && !canCoin ? 'disabled' : ''}>Match me</button>
     </div>
-    <div class="waiting"><span class="pill-live" style="padding:2px 6px"><i></i></span>${S.stats.waiting || 0} people waiting for a match</div>`);
+    <div class="waiting">${waitLine(false)}</div>`);
+}
+function waitLine(searching) {
+  const w = (S.stats.waiting || 0) - (searching ? 1 : 0);
+  const dot = '<span class="pill-live" style="padding:2px 6px"><i></i></span>';
+  if (w > 0) return `${dot}${nf(w)} ${w === 1 ? 'person' : 'people'} waiting for a match`;
+  const on = Math.max((S.live.total || 0) - 1, 0);
+  if (on > 0) return `${dot}${nf(on)} other ${on === 1 ? 'person' : 'people'} on PIT right now`;
+  return searching ? 'You go first in line. Anyone who hits Match me next gets you.' : '';
 }
 function stopPoll() { clearInterval(S.match.poll); S.match.poll = null; }
 function matchMode() { return S.match.modeTouched ? S.match.mode : (S.room !== 'floor' ? 'coin' : 'any'); }
@@ -494,6 +634,14 @@ function boardRows(rows, paidFor) {
     <td class="num"><span class="x ${r.multiple >= 0.995 ? 'up' : 'down'}">${mult(r.multiple)}</span></td>
     <td class="num muted">${r.called_at ? ago(r.called_at) : ''}</td></tr>`).join('');
 }
+function boardEmptyHTML() {
+  const callable = S.trend.filter(t => (S.coins.get(t.mint)?.mcap || t.mcap) >= 10000).slice(0, 6);
+  return `<div class="board-empty">
+    <div><b>Week ${boardWeekNo()} is open. The first good call takes #1.</b>
+      <p>Open any coin's pit and hit Call it. We lock the market cap that second and rank you by what the coin does next. The top 3 get paid when the week ends.</p></div>
+    ${callable.length ? `<div class="callable"><span class="l">Callable right now</span><div class="row">${callable.map(t => `<button class="chip" data-open="${t.mint}">${coinMark(t.mint, 'sm')}$${esc(t.symbol)} <span class="muted">${usd(S.coins.get(t.mint)?.mcap || t.mcap)}</span></button>`).join('')}</div></div>` : ''}
+  </div>`;
+}
 function renderBoard(full = false) {
   const el = $('#board'); if (!el) return;
   const b = S.board;
@@ -502,7 +650,7 @@ function renderBoard(full = false) {
   setHTML(el, `<div class="ph"><h2>${ICON.bars}Callers board</h2><span class="chip" style="padding:2px 8px">This week</span>
       <div class="right long">Top 3 every week get paid from $PIT creator fees. Every payout is posted with its Solscan link.</div></div>
     ${shown.length ? `<table><thead><tr><th>#</th><th>Caller</th><th>Coin</th><th class="num">Called at</th><th class="num">Now</th><th class="num">Multiple</th><th class="num">Called</th></tr></thead><tbody>${boardRows(shown)}</tbody></table>`
-      : '<div class="empty"><b>No calls yet this week.</b>Open a coin pit and hit Call it. We lock the market cap and track your multiple from there.</div>'}
+      : boardEmptyHTML()}
     <div class="board-foot"><span>Your best call this week counts. Board resets Monday 00:00 UTC.</span>${!full ? '<a href="/callers" data-nav="/callers" style="font-weight:800;color:var(--accent-deep)">Full board and payouts</a>' : ''}</div>`);
   if (full) {
     const lw = $('#lastweek'); if (!lw) return;
@@ -597,6 +745,7 @@ function openPit(mint) {
   go('/pit/' + mint);
 }
 function route() {
+  if (!S.trendStarted) { S.trendStarted = true; loadTrend(); }
   const r = parse();
   const prevView = S.view;
   S.view = r.view;
@@ -616,7 +765,7 @@ function route() {
   }
   if (r.view !== 'pit' && r.view !== 'home') window.scrollTo(0, 0);
 }
-function renderAll() { renderBanner(); renderChatHead(); renderRooms(); renderFeed(); renderCompose(); renderPits(); renderMatch(); renderBoard(); }
+function renderAll() { renderTape(); renderBanner(); renderChatHead(); renderRooms(); renderFeed(); renderCompose(); renderPits(); renderMatch(); renderBoard(); }
 
 // ---------- live data ----------
 async function heartbeat() {
@@ -728,8 +877,9 @@ async function boot() {
     } catch { /* ignore */ }
   }
   setInterval(heartbeat, 25000);
-  setInterval(refreshLive, 15000);
-  setInterval(loadBoard, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { heartbeat(); refreshLive(); } });
+  setInterval(() => { if (!document.hidden) refreshLive(); }, 15000);
+  setInterval(() => { if (!document.hidden) loadBoard(); }, 60000);
+  setInterval(loadTrend, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { heartbeat(); refreshLive(); loadTrend(); } });
 }
 boot();

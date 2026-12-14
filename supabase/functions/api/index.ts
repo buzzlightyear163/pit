@@ -96,6 +96,42 @@ async function mcaps(mints: string[]) {
   return out;
 }
 
+// ---------- trending on Solana (fallback when a browser can't reach GeckoTerminal) ----------
+const SKIP_BASE = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
+const numOr = (v: unknown) => (v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : Number(v));
+function mapTrending(j: any) {
+  const toks = new Map<string, any>((j?.included || []).filter((x: any) => x?.type === 'token').map((x: any) => [x.id, x.attributes || {}]));
+  const out: any[] = []; const seen = new Set<string>();
+  for (const p of j?.data || []) {
+    const a = p?.attributes || {};
+    const tid = p?.relationships?.base_token?.data?.id || '';
+    const mint = String(tid).replace(/^solana_/, '');
+    if (!MINT_RE.test(mint) || seen.has(mint) || SKIP_BASE.has(mint)) continue;
+    const t = toks.get(tid) || {};
+    const mcap = Number(a.market_cap_usd ?? a.fdv_usd) || 0;
+    if (mcap < 5000 || mcap > 150e6 || /prestock|xstock/i.test(String(t.name || ''))) continue;
+    const tx = a.transactions || {}; const pc = a.price_change_percentage || {};
+    const img = typeof t.image_url === 'string' && /^https:\/\//.test(t.image_url) && !/missing/.test(t.image_url) ? t.image_url : null;
+    seen.add(mint);
+    out.push({
+      mint, symbol: t.symbol || String(a.name || '').split(' / ')[0], name: t.name || '', image: img, mcap,
+      ch5m: numOr(pc.m5), ch1h: numOr(pc.h1), ch24h: numOr(pc.h24),
+      trades1h: (tx.h1?.buys || 0) + (tx.h1?.sells || 0), traders1h: numOr(tx.h1?.unique_traders),
+      vol1h: numOr(a.volume_usd?.h1),
+    });
+  }
+  return out.slice(0, 16);
+}
+let trendCache: { at: number; coins: any[] } | null = null;
+async function trending() {
+  if (trendCache && Date.now() - trendCache.at < 60_000) return trendCache.coins;
+  try {
+    const r = await fetch('https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token&duration=1h', { headers: { accept: 'application/json' } });
+    if (r.ok) { const coins = mapTrending(await r.json()); if (coins.length) trendCache = { at: Date.now(), coins }; }
+  } catch { /* keep the last list */ }
+  return trendCache?.coins || [];
+}
+
 // ---------- safety filter ----------
 const ALLOWED = ['x.com', 'twitter.com', 'dexscreener.com', 'pump.fun', 'solscan.io', 'birdeye.so', 'gmgn.ai', 'axiom.trade', 'jup.ag', 'raydium.io', 'rugcheck.xyz', 'bubblemaps.io', 'photon-sol.tinyastro.io', 'bullx.io', 'usepit.fun', 'geckoterminal.com', 'coingecko.com', 'solana.fm', 'orb.helius.dev'];
 const TLDS = 'com|net|org|io|xyz|fun|app|gg|co|me|ai|so|to|sh|site|online|live|pro|info|biz|cc|top|club|ru|lol|wtf|link|click|finance|exchange|claims?|vip|tech|dev|page|ws|tv|us|uk|de|cloud|store|shop|network|money|cash|trade|digital|ly|gl|gd|bio|art|world|zone|space|website|icu|cfd|sbs|bond|today|events|rewards?|gift|airdrop|wallet|software|systems|run|bot|chat|social|one|tk|ml|ga|cf|pw|in|eu|ca|au|it|fr|es|nl|ch|jp|cn|kr|br|mx';
@@ -183,6 +219,10 @@ async function route(req: Request, action: string): Promise<Response> {
     if (!MINT_RE.test(mint)) return json(400, { error: 'Not a coin address.' });
     const c = await coinInfo(mint);
     return json(200, { coin: c }, { 'cache-control': 'public, max-age=15' });
+  }
+
+  if (action === 'trending') {
+    return json(200, { coins: await trending() }, { 'cache-control': 'public, max-age=30' });
   }
 
   if (action === 'admin') {

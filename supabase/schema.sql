@@ -194,7 +194,9 @@ returns jsonb language sql security definer set search_path = public stable as $
   select jsonb_build_object(
     'pits_24h', (select count(distinct room) from messages where room <> 'floor' and created_at > now() - interval '24 hours'),
     'calls_today', (select count(*) from calls where created_at > date_trunc('day', now())),
+    'calls_week', (select count(*) from calls where week_start = (date_trunc('week', now() at time zone 'utc'))::date),
     'msgs_today', (select count(*) from messages where created_at > date_trunc('day', now())),
+    'visitors_today', (select count(*) from online where seen_at > date_trunc('day', now())),
     'waiting', (select count(*) from match_queue where seen_at > now() - interval '20 seconds')
   );
 $$;
