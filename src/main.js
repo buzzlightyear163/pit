@@ -29,6 +29,7 @@ function ago(t) {
   if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + 'm ago';
   if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago';
 }
+function setHTML(el, html) { if (!el || el.__h === html) return false; el.innerHTML = html; el.__h = html; return true; }
 let toastTimer;
 function toast(text, bad = false) {
   let t = $('#toast');
@@ -185,7 +186,7 @@ function renderBanner() {
   const rooms = S.live.rooms.filter(r => MINT_RE.test(r.room));
   const loud = rooms[0] || (PIT_CA ? { room: PIT_CA, n: roomCount(PIT_CA) } : null);
   const hotMsgs = loud ? (S.hot.find(h => h.room === loud.room)?.msgs || 0) : 0;
-  el.innerHTML = `
+  setHTML(el, `
     ${megaphone('mascot', true)}
     <div class="id">
       <h1>$PIT ${ICON.bars6}</h1>
@@ -208,7 +209,7 @@ function renderBanner() {
       <div class="stat"><h3>${ICON.dot}On the floor</h3><b>${(S.live.total || 0).toLocaleString('en-US')}</b><small>people online</small></div>
       <div class="stat"><h3>${ICON.pits}Pits open</h3><b>${(S.stats.pits_24h || 0).toLocaleString('en-US')}</b><small>coins with a room today</small></div>
       <div class="stat"><h3>${ICON.bars}Calls today</h3><b>${(S.stats.calls_today || 0).toLocaleString('en-US')}</b><small>top 3 paid weekly</small></div>
-    </div>`;
+    </div>`);
 }
 
 // ---------- chat ----------
@@ -217,34 +218,34 @@ function renderChatHead() {
   const el = $('#chatHead'); if (!el) return;
   if (inDM()) {
     const m = S.match.data;
-    el.innerHTML = `<div class="dmhead"><span class="av" style="width:34px;height:34px">${avatar(m.partner)}</span>
+    setHTML(el, `<div class="dmhead"><span class="av" style="width:34px;height:34px">${avatar(m.partner)}</span>
       <h2>You and ${esc(m.partner)}</h2>${m.mint ? `<button class="chip" data-open="${m.mint}">${coinMark(m.mint, 'sm')}${esc(sym(m.mint))}</button>` : '<span class="chip">Anyone</span>'}</div>
-      <div class="right"><button class="key small" data-act="next">Next</button><button class="key small" data-act="leave">Leave</button></div>`;
+      <div class="right"><button class="key small" data-act="next">Next</button><button class="key small" data-act="leave">Leave</button></div>`);
     return;
   }
   if (S.room === 'floor') {
-    el.innerHTML = `<h2>${ICON.chat}The Floor</h2><span class="pill-live"><i></i>LIVE</span><div class="right">${roomCount('floor')} here</div>`;
+    setHTML(el, `<h2>${ICON.chat}The Floor</h2><span class="pill-live"><i></i>LIVE</span><div class="right">${roomCount('floor')} here</div>`);
     return;
   }
   const c = S.coins.get(S.room) || {};
   const ch = c.ch1h;
-  el.innerHTML = `<div class="roomhead">${coinMark(S.room, 'lg')}<div>
+  setHTML(el, `<div class="roomhead">${coinMark(S.room, 'lg')}<div>
       <div class="t">${esc(sym(S.room))} pit</div>
       <div class="s">${c.name ? `<span>${esc(c.name)}</span>` : ''}<span>${usd(c.mcap)} mcap</span>${ch != null ? `<span class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '+' : ''}${Number(ch).toFixed(1)}% 1h</span>` : ''}
       <a href="https://dexscreener.com/solana/${S.room}" target="_blank" rel="noopener">Chart</a><a href="https://pump.fun/coin/${S.room}" target="_blank" rel="noopener">pump.fun</a><button class="key soft" data-copy="${S.room}">Copy CA</button></div></div></div>
-    <div class="right"><span class="pill-live"><i></i>LIVE</span>${roomCount(S.room)} here</div>`;
+    <div class="right"><span class="pill-live"><i></i>LIVE</span>${roomCount(S.room)} here</div>`);
 }
 function renderRooms() {
   const el = $('#rooms'); if (!el) return;
-  if (inDM()) { el.innerHTML = '<span class="muted" style="font-size:12px;padding:4px 2px">Private 1-on-1. Nobody else can read this chat.</span>'; return; }
+  if (inDM()) { setHTML(el, '<span class="muted" style="font-size:12px;padding:4px 2px">Private 1-on-1. Nobody else can read this chat.</span>'); return; }
   const list = [{ room: 'floor' }];
   if (PIT_CA) list.push({ room: PIT_CA });
   for (const r of S.recent) if (r !== PIT_CA && !list.some(x => x.room === r)) list.push({ room: r });
   if (S.room !== 'floor' && !list.some(x => x.room === S.room)) list.push({ room: S.room });
-  el.innerHTML = list.slice(0, 8).map(({ room }) => room === 'floor'
+  setHTML(el, list.slice(0, 8).map(({ room }) => room === 'floor'
     ? `<button class="room" aria-pressed="${S.room === 'floor'}" data-nav="/"><span class="c sm" style="background:var(--accent);color:#fff">F</span>Floor <em>${roomCount('floor')}</em></button>`
     : `<button class="room" aria-pressed="${S.room === room}" data-open="${room}">${coinMark(room, 'sm')}${esc(sym(room))} <em>${roomCount(room)}</em></button>`).join('')
-    + `<button class="room add" data-act="focus-ca">+ Paste a CA</button>`;
+    + `<button class="room add" data-act="focus-ca">+ Paste a CA</button>`);
 }
 
 function msgHTML(m, dm = false) {
@@ -255,7 +256,7 @@ function msgHTML(m, dm = false) {
     const now = S.coins.get(S.room)?.mcap;
     const x = now && m.call_mcap ? now / Number(m.call_mcap) : null;
     return `<div class="msg call"><span class="av">${avatar(m.name)}</span><div><span class="name">${esc(m.name)}</span> <span class="muted">called ${esc(m.call_symbol ? '$' + m.call_symbol : sym(S.room))}</span>
-      <div class="slip"><span class="k">Called at</span><span class="v mono">${usd(Number(m.call_mcap))}</span><span class="k">Now</span><span class="v mono">${usd(now)}</span>${x ? `<span class="x ${x >= 1 ? 'up' : 'down'}">${mult(x)}</span>` : ''}</div></div><time>${hm(m.created_at)}</time>${acts}</div>`;
+      <div class="slip"><span class="k">Called at</span><span class="v mono">${usd(Number(m.call_mcap))}</span><span class="k">Now</span><span class="v mono">${usd(now)}</span>${x ? `<span class="x ${x >= 0.995 ? 'up' : 'down'}">${mult(x)}</span>` : ''}</div></div><time>${hm(m.created_at)}</time>${acts}</div>`;
   }
   return `<div class="msg ${mine ? 'me' : ''}"><span class="av">${avatar(m.name)}</span><div><span class="name">${esc(m.name)}</span><p>${rich(m.body)}</p></div><time>${hm(m.created_at)}</time>${acts}</div>`;
 }
@@ -276,7 +277,7 @@ function renderFeed(stick = true) {
   } else {
     html = S.msgs.map(m => msgHTML(m)).join('');
   }
-  el.innerHTML = html;
+  if (!setHTML(el, html)) return;
   if (stick || nearBottom) el.scrollTop = el.scrollHeight;
 }
 function renderCompose() {
@@ -310,7 +311,7 @@ async function loadRoom() {
   renderChatHead(); renderRooms(); renderFeed(); renderCompose();
   if (S.channel) { sb.removeChannel(S.channel); S.channel = null; }
   const room = S.room;
-  if (room !== 'floor') loadCoins([room]).then(() => { if (S.room === room) { renderChatHead(); renderRooms(); renderFeed(false); } });
+  if (room !== 'floor') loadCoins([room]).then(() => { if (S.room === room) { renderChatHead(); renderRooms(); renderMatch(); renderFeed(false); } });
   const { data } = await sb.from('messages').select('*').eq('room', room).order('created_at', { ascending: false }).limit(120);
   if (S.room !== room) return;
   S.loadingRoom = false;
@@ -324,7 +325,7 @@ async function loadRoom() {
       if (!inDM()) renderFeed(p.new.user_id === myId());
     })
     .subscribe();
-  heartbeat();
+  heartbeat().then(refreshLive);
 }
 async function refetchLatest() {
   const room = S.room;
@@ -380,11 +381,11 @@ function renderPits() {
       <div id="pitList"></div>`;
   }
   const list = pitList();
-  $('#pitList', el).innerHTML = list.map(p => { const c = S.coins.get(p.room) || {}; return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
+  setHTML($('#pitList', el), list.map(p => { const c = S.coins.get(p.room) || {}; return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
       <div><b>${esc(sym(p.room))}</b>${p.pinned ? '<span class="pin">OUR PIT</span>' : ''} <span class="muted" style="font-size:12px">${esc(c.name || '')}</span>
         <div class="sub"><span>${p.n} inside</span>${segs(heat(p.n), 'mini')}${p.msgs ? `<span>${p.msgs} msgs/30m</span>` : ''}</div></div>
       <div class="chg ${c.ch1h == null ? '' : c.ch1h >= 0 ? 'up' : 'down'}">${c.ch1h == null ? '' : (c.ch1h >= 0 ? '+' : '') + Number(c.ch1h).toFixed(1) + '%'}<small>${usd(c.mcap)}</small></div></button>`; }).join('')
-    + (list.length <= 1 ? '<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>' : '');
+    + (list.length <= 1 ? '<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>' : ''));
 }
 
 // ---------- match ----------
@@ -393,20 +394,20 @@ function renderMatch() {
   const st = S.match.status;
   const coinRoom = S.room !== 'floor' ? S.room : null;
   if (st === 'waiting') {
-    el.innerHTML = `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2>
+    setHTML(el, `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2>
       <p><span class="spin"></span> Looking for someone ${S.match.mint ? 'in the ' + esc(sym(S.match.mint)) + ' pit' : 'on the floor'}…</p>
       <div class="go"><button class="key" data-act="cancel-match">Cancel</button></div>
-      <div class="waiting">${S.stats.waiting || 0} people waiting for a match</div>`;
+      <div class="waiting">${S.stats.waiting || 0} people waiting for a match</div>`);
     return;
   }
   if (st === 'matched' && S.match.data) {
-    el.innerHTML = `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2><p>You're in a 1-on-1 with <b>${esc(S.match.data.partner)}</b>.</p>
-      <div class="go"><button class="key" data-act="leave">Leave</button><button class="key primary" data-act="next">Next</button></div>`;
+    setHTML(el, `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2><p>You're in a 1-on-1 with <b>${esc(S.match.data.partner)}</b>.</p>
+      <div class="go"><button class="key" data-act="leave">Leave</button><button class="key primary" data-act="next">Next</button></div>`);
     return;
   }
   const mode = matchMode();
   const canCoin = !!coinRoom;
-  el.innerHTML = `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2>
+  setHTML(el, `${bubbles('bubbles')}<h2>Two strangers.<br>One bag.</h2>
     <p>Get matched 1-on-1 with someone in the same pit as you, or with anyone on the floor.</p>
     <div class="seg-ctl" role="group" aria-label="Match with">
       <button aria-pressed="${mode === 'coin'}" data-mode="coin">Same coin</button><button aria-pressed="${mode === 'any'}" data-mode="any">Anyone</button>
@@ -415,7 +416,7 @@ function renderMatch() {
       ${mode === 'coin' ? (canCoin ? `<span class="room" style="padding:7px 12px 7px 7px">${coinMark(coinRoom, 'sm')}${esc(sym(coinRoom))}</span>` : '<span class="muted" style="font-size:12px;max-width:16ch">Open a pit first to match on its coin</span>') : ''}
       <button class="key primary" data-act="match" ${mode === 'coin' && !canCoin ? 'disabled' : ''}>Match me</button>
     </div>
-    <div class="waiting"><span class="pill-live" style="padding:2px 6px"><i></i></span>${S.stats.waiting || 0} people waiting for a match</div>`;
+    <div class="waiting"><span class="pill-live" style="padding:2px 6px"><i></i></span>${S.stats.waiting || 0} people waiting for a match</div>`);
 }
 function stopPoll() { clearInterval(S.match.poll); S.match.poll = null; }
 function matchMode() { return S.match.modeTouched ? S.match.mode : (S.room !== 'floor' ? 'coin' : 'any'); }
@@ -490,7 +491,7 @@ function boardRows(rows, paidFor) {
     <td><span class="u"><span class="av">${avatar(r.name)}</span>${esc(r.name)}${paidFor && paidFor.has(r.rank) ? '<span class="paidtag">PAID</span>' : ''}</span></td>
     <td><button class="coinlink" data-open="${esc(r.mint)}">${coinMark(r.mint, 'sm')}${esc(r.symbol ? '$' + r.symbol : sym(r.mint))}</button></td>
     <td class="num mono">${usd(r.mcap_at_call)}</td><td class="num mono">${usd(r.mcap_now)}</td>
-    <td class="num"><span class="x ${r.multiple >= 1 ? 'up' : 'down'}">${mult(r.multiple)}</span></td>
+    <td class="num"><span class="x ${r.multiple >= 0.995 ? 'up' : 'down'}">${mult(r.multiple)}</span></td>
     <td class="num muted">${r.called_at ? ago(r.called_at) : ''}</td></tr>`).join('');
 }
 function renderBoard(full = false) {
@@ -498,11 +499,11 @@ function renderBoard(full = false) {
   const b = S.board;
   const rows = b?.rows || [];
   const shown = full ? rows : rows.slice(0, 10);
-  el.innerHTML = `<div class="ph"><h2>${ICON.bars}Callers board</h2><span class="chip" style="padding:2px 8px">This week</span>
+  setHTML(el, `<div class="ph"><h2>${ICON.bars}Callers board</h2><span class="chip" style="padding:2px 8px">This week</span>
       <div class="right long">Top 3 every week get paid from $PIT creator fees. Every payout is posted with its Solscan link.</div></div>
     ${shown.length ? `<table><thead><tr><th>#</th><th>Caller</th><th>Coin</th><th class="num">Called at</th><th class="num">Now</th><th class="num">Multiple</th><th class="num">Called</th></tr></thead><tbody>${boardRows(shown)}</tbody></table>`
       : '<div class="empty"><b>No calls yet this week.</b>Open a coin pit and hit Call it. We lock the market cap and track your multiple from there.</div>'}
-    <div class="board-foot"><span>Your best call this week counts. Board resets Monday 00:00 UTC.</span>${!full ? '<a href="/callers" data-nav="/callers" style="font-weight:800;color:var(--accent-deep)">Full board and payouts</a>' : ''}</div>`;
+    <div class="board-foot"><span>Your best call this week counts. Board resets Monday 00:00 UTC.</span>${!full ? '<a href="/callers" data-nav="/callers" style="font-weight:800;color:var(--accent-deep)">Full board and payouts</a>' : ''}</div>`);
   if (full) {
     const lw = $('#lastweek'); if (!lw) return;
     const last = b?.last?.rows || [];
@@ -717,7 +718,7 @@ async function boot() {
     } catch { /* stays null */ }
   }
   renderTop(); renderCompose();
-  heartbeat();
+  await heartbeat();
   refreshLive(); loadBoard();
   if (S.me) {
     try {
