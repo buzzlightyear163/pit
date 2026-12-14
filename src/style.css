@@ -102,7 +102,8 @@ button.chip{cursor:pointer}
 
 /* chat */
 .chat{display:flex;flex-direction:column;height:660px}
-.roomhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.roomhead{display:flex;align-items:center;gap:12px;flex:1 1 260px;min-width:0}
+.roomhead>div{min-width:0}
 .roomhead .t{font-family:var(--display);font-weight:800;font-size:21px;letter-spacing:-.04em;line-height:1.1}
 .roomhead .s{color:var(--muted);font-size:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .roomhead .s a{text-decoration:none;font-weight:800;color:var(--accent-deep)}
