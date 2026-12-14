@@ -141,6 +141,7 @@ function mapTrending(j) {
     if (mcap < 5000 || mcap > 50e6 || /prestock|xstock/i.test(String(t.name || ''))) continue;
     const tx = a.transactions || {}; const pc = a.price_change_percentage || {};
     const img = typeof t.image_url === 'string' && /^https:\/\//.test(t.image_url) && !/missing/.test(t.image_url) ? t.image_url : null;
+    if ((tx.h1?.buys || 0) + (tx.h1?.sells || 0) < 30) continue;
     seen.add(mint);
     out.push({
       mint, symbol: t.symbol || String(a.name || '').split(' / ')[0], name: t.name || '', image: img, mcap,
