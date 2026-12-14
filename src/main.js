@@ -347,7 +347,10 @@ async function sendMessage(text) {
       if (inDM()) { if (S.match.msgs.length === before) loadDM(); }
       else if (S.msgs.length === before) refetchLatest();
     }, 2200);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (e.status === 422 && input) input.value = '';
+    toast(e.message, true);
+  }
 }
 async function makeCall() {
   if (!S.me) return needName();
@@ -371,14 +374,17 @@ function pitList() {
 }
 function renderPits() {
   const el = $('#pits'); if (!el) return;
+  if (!$('#pitList', el)) {
+    el.innerHTML = `<div class="ph"><h2>${ICON.fire}Hot pits</h2><div class="right">by people inside</div></div>
+      <form class="open" id="openForm" autocomplete="off"><div class="field"><label for="caIn" class="sr">Coin address</label><input id="caIn" placeholder="Paste any CA to open its pit" spellcheck="false"><button class="key dark" type="submit">Open</button></div></form>
+      <div id="pitList"></div>`;
+  }
   const list = pitList();
-  el.innerHTML = `<div class="ph"><h2>${ICON.fire}Hot pits</h2><div class="right">by people inside</div></div>
-    <form class="open" id="openForm" autocomplete="off"><div class="field"><label for="caIn" class="sr">Coin address</label><input id="caIn" placeholder="Paste any CA to open its pit" spellcheck="false"><button class="key dark" type="submit">Open</button></div></form>
-    ${list.map(p => { const c = S.coins.get(p.room) || {}; return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
+  $('#pitList', el).innerHTML = list.map(p => { const c = S.coins.get(p.room) || {}; return `<button class="pit-row" data-open="${p.room}">${coinMark(p.room)}
       <div><b>${esc(sym(p.room))}</b>${p.pinned ? '<span class="pin">OUR PIT</span>' : ''} <span class="muted" style="font-size:12px">${esc(c.name || '')}</span>
         <div class="sub"><span>${p.n} inside</span>${segs(heat(p.n), 'mini')}${p.msgs ? `<span>${p.msgs} msgs/30m</span>` : ''}</div></div>
-      <div class="chg ${c.ch1h == null ? '' : c.ch1h >= 0 ? 'up' : 'down'}">${c.ch1h == null ? '' : (c.ch1h >= 0 ? '+' : '') + Number(c.ch1h).toFixed(1) + '%'}<small>${usd(c.mcap)}</small></div></button>`; }).join('')}
-    ${list.length <= 1 ? '<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>' : ''}`;
+      <div class="chg ${c.ch1h == null ? '' : c.ch1h >= 0 ? 'up' : 'down'}">${c.ch1h == null ? '' : (c.ch1h >= 0 ? '+' : '') + Number(c.ch1h).toFixed(1) + '%'}<small>${usd(c.mcap)}</small></div></button>`; }).join('')
+    + (list.length <= 1 ? '<div class="empty" style="padding:18px">Paste any CA above and you open its pit for everyone.</div>' : '');
 }
 
 // ---------- match ----------
